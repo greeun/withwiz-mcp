@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   buildMcpServer,
+  createToolDefiner,
   defineTool,
   type AnyMcpTool,
   type McpAction,
@@ -104,13 +105,16 @@ describe("buildMcpServer", () => {
 
   it("authorize 가 throw 하면 실행하지 않고 오류로 응답한다", async () => {
     const handler = vi.fn(async () => ({}));
+    const events: McpToolSettled<unknown>[] = [];
+    const boom = new Error("secret");
     const client = await connect(
       [tool({ handler })],
       {
         ...base,
         authorize: () => {
-          throw new Error("secret");
+          throw boom;
         },
+        onToolSettled: (e) => { events.push(e); },
       },
       principal(["READ"]),
     );
@@ -118,6 +122,26 @@ describe("buildMcpServer", () => {
     expect(r.isError).toBe(true);
     expect(r.content[0].text).not.toContain("secret");
     expect(handler).not.toHaveBeenCalled();
+    expect(events).toHaveLength(1);
+    expect(events[0].status).toBe(500);
+    expect(events[0].error).toBe(boom);
+    expect(events[0].denied).toBeUndefined();
+  });
+
+  it("authorize 가 false 면 actions 에 있는 액션도 거부한다", async () => {
+    const handler = vi.fn(async () => ({}));
+    const events: McpToolSettled<unknown>[] = [];
+    const client = await connect(
+      [tool({ handler })],
+      { ...base, authorize: () => false, onToolSettled: (e) => { events.push(e); } },
+      principal(["READ"]),
+    );
+    const r = await call(client, "echo");
+    expect(r.isError).toBe(true);
+    expect(JSON.parse(r.content[0].text)).toEqual({ error: "Forbidden" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ status: 403, denied: true });
   });
 
   it("authorize 결과가 true 면 actions 와 무관하게 실행한다", async () => {
@@ -143,6 +167,26 @@ describe("buildMcpServer", () => {
     expect(r.isError).toBe(true);
     expect(r.content[0].text).not.toContain("secret");
     expect(JSON.parse(r.content[0].text)).toEqual({ error: "Internal error" });
+    expect(events[0].status).toBe(500);
+    expect(events[0].error).toBe(boom);
+  });
+
+  it("mapError 가 throw 하면 기본 500 으로 응답하고 원본 예외를 settled 에 남긴다", async () => {
+    const events: McpToolSettled<unknown>[] = [];
+    const boom = new Error("secret");
+    const client = await connect(
+      [tool({ handler: async () => { throw boom; } })],
+      {
+        ...base,
+        mapError: () => { throw new Error("mapper broken"); },
+        onToolSettled: (e) => { events.push(e); },
+      },
+      principal(["READ"]),
+    );
+    const r = await call(client, "echo");
+    expect(r.isError).toBe(true);
+    expect(JSON.parse(r.content[0].text)).toEqual({ error: "Internal error" });
+    expect(events).toHaveLength(1);
     expect(events[0].status).toBe(500);
     expect(events[0].error).toBe(boom);
   });
@@ -268,6 +312,45 @@ describe("defineTool 타입 추론", () => {
       input: { n: z.number() },
       // @ts-expect-error input 에 없는 필드
       handler: async (args) => args.missing,
+    });
+  });
+});
+
+describe("createToolDefiner", () => {
+  it("principal.data 타입만 정하면 handler 인자는 input 에서 추론된다", async () => {
+    const define = createToolDefiner<{ k: number }>();
+    const t = define({
+      name: "sum",
+      description: "d",
+      action: "READ",
+      input: { n: z.number() },
+      handler: async ({ n }, { principal: p }) => {
+        const total: number = n + (p.data?.k ?? 0);
+        return { total };
+      },
+    });
+    const p: McpPrincipal<{ k: number }> = { userId: "u", tokenId: "t", actions: ["READ"], data: { k: 7 } };
+    const client = await connect([t] as AnyMcpTool[], base, p as McpPrincipal);
+    expect((await call(client, "sum", { n: 1 })).content[0].text).toBe('{"total":8}');
+  });
+
+  it("input 과 data 에 없는 필드는 컴파일 오류다", () => {
+    const define = createToolDefiner<{ k: number }>();
+    define({
+      name: "t",
+      description: "d",
+      action: "READ",
+      input: { n: z.number() },
+      // @ts-expect-error input 에 없는 필드
+      handler: async (args) => args.missing,
+    });
+    define({
+      name: "t",
+      description: "d",
+      action: "READ",
+      input: {},
+      // @ts-expect-error data 에 없는 필드
+      handler: async (_args, { principal: p }) => p.data?.missing,
     });
   });
 });

@@ -65,6 +65,15 @@ describe("authenticate", () => {
     expect(p.data).toEqual({ email: "a@b.c", plan: "PRO", ip: undefined });
   });
 
+  it("사전에 없는 permissions 값은 버린다", async () => {
+    // DB 컬럼이 String[] 이라 옛 값이나 오타가 들어올 수 있다. toString 은 객체 기본 속성 이름이다.
+    const permissions = ["read", "admin", "READ", "toString"] as unknown as Perm[];
+    const { auth } = setup(validResult({ permissions }));
+    const p = await principalOf(auth);
+    expect(p.actions).toEqual(["READ"]);
+    expect(await auth.authorize(p, tool("WRITE"))).toBe(false);
+  });
+
   it("화이트리스트 밖 IP 는 null", async () => {
     const { auth } = setup(validResult({ ipWhitelist: ["10.0.0.0/8"] }), { extractClientIp: () => "1.2.3.4" });
     expect(await auth.authenticate("raw", req())).toBeNull();

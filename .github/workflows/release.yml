@@ -51,4 +51,5 @@ jobs:
 
       # prepublishOnly runs the build and the full test suite before upload.
       # npm (not pnpm) publishes because OIDC needs npm >= 11.5.1.
-      - run: npm publish
+      # verbose: the reason an OIDC token exchange failed is only logged at this level.
+      - run: npm publish --loglevel verbose
