@@ -9,6 +9,7 @@
 // 3. `key` 에는 키 원문이 아니라 해시(64자)를 저장한다.
 // 4. `permissions` 값은 "read" | "write" | "delete" 이고, 도구 호출 1건을 기록하는 표는 포함하지 않는다.
 //    기록이 필요하면 앱이 `recordCall` 에서 자체 표에 저장한다.
+// 5. `key` 는 `@unique` 가 인덱스를 만들므로 `@@index([key])` 를 따로 두지 않는다.
 
 model ApiKey {
   id             String    @id @default(cuid())
@@ -31,7 +32,6 @@ model ApiKey {
   deletedAt      DateTime?
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([key])
   @@index([userId])
   @@index([isActive])
   @@index([environment])

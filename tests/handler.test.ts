@@ -86,6 +86,45 @@ describe("createMcpHandler", () => {
     expect(JSON.parse(text)).toEqual({ error: "Internal error" });
   });
 
+  it("authenticate 가 throw 하거나 reject 하면 onAuthError 에 원본 예외만 전달한다", async () => {
+    const boom = new Error("db down");
+    for (const authenticate of [() => { throw boom; }, async () => { throw boom; }]) {
+      const onAuthError = vi.fn();
+      const res = await handler({ authenticate, onAuthError }).POST(rpc(list, auth("tok-secret9")));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "Internal error" });
+      // 인자는 예외 하나뿐이다: 토큰 원문이나 Request 를 넘기지 않는다.
+      expect(onAuthError.mock.calls).toEqual([[boom]]);
+    }
+  });
+
+  it("onAuthError 의 실패는 응답을 바꾸지 않고 unhandled rejection 도 없다", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const authenticate = () => { throw new Error("db down"); };
+      const hooks = [() => { throw new Error("hook"); }, async () => { throw new Error("hook"); }];
+      for (const onAuthError of hooks) {
+        const res = await handler({ authenticate, onAuthError }).POST(rpc(list, auth("tok-a")));
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: "Internal error" });
+      }
+      await new Promise((r) => setTimeout(r, 10));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("인증 실패(null)나 Bearer 누락은 onAuthError 를 호출하지 않는다", async () => {
+    const onAuthError = vi.fn();
+    const h = handler({ onAuthError });
+    await h.POST(rpc(list, auth("bad")));
+    await h.POST(rpc(list));
+    await h.POST(rpc(list, auth("tok-a")));
+    expect(onAuthError).not.toHaveBeenCalled();
+  });
+
   it("Bearer 값을 authenticate 에 원문으로 전달하고 settled 이벤트에는 넣지 않는다", async () => {
     const authenticate = vi.fn((raw: string, _request: Request) => byToken(raw));
     const events: McpToolSettled[] = [];

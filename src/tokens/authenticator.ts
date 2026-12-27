@@ -43,6 +43,13 @@ const ACTION_BY_PERMISSION: Record<ApiKeyPermission, McpAction> = {
   delete: "DELETE",
 };
 
+/** DB 컬럼은 String[] 이라 사전에 없는 값이 올 수 있다. 모르는 값은 버려 권한으로 취급하지 않는다. */
+function toActions(permissions: readonly string[]): McpAction[] {
+  return permissions.flatMap((p) =>
+    Object.hasOwn(ACTION_BY_PERMISSION, p) ? [ACTION_BY_PERMISSION[p as ApiKeyPermission]] : [],
+  );
+}
+
 /**
  * toolkit API 키 코어를 MCP 단계에 맞게 나눈다.
  * authenticate: 모든 POST(키 검증, IP). authorize: tools/call(권한, 사용량). onToolSettled: tools/call 종료(기록).
@@ -70,7 +77,7 @@ export function createApiKeyAuthenticator(options: ApiKeyAuthenticatorOptions): 
     return {
       userId: apiKey.userId,
       tokenId: apiKey.id,
-      actions: apiKey.permissions.map((p) => ACTION_BY_PERMISSION[p]),
+      actions: toActions(apiKey.permissions),
       data: { email: user.email, plan: user.plan, ip },
     };
   };

@@ -41,6 +41,21 @@ const handler = createMcpHandler({
 export const { POST, GET, DELETE } = handler;
 ```
 
+도구가 `principal.data` 를 읽는다면 `createToolDefiner` 로 타입을 한 번만 정합니다. `input` 은 추론됩니다.
+
+```ts
+const appTool = createToolDefiner<{ plan: string }>();
+
+const listLinks = appTool({
+  name: "list_links",
+  description: "링크 목록 조회",
+  action: "READ",
+  input: { limit: z.number().int().max(50).optional() },
+  handler: async ({ limit }, { principal }) =>
+    db.links.list({ userId: principal.userId, plan: principal.data?.plan, limit }),
+});
+```
+
 클라이언트 연결:
 
 ```bash
@@ -59,6 +74,7 @@ claude mcp add --transport http my-app https://example.com/api/mcp \
 - 클라이언트에게 보이는 오류 형태는 `mapError` 가 정합니다. 5xx 상세를 숨기는 일은 여기서 합니다. 원본 예외는 노출되지 않습니다.
 - 훅(`authorize`, `runTool`, `onToolSettled`)은 principal 만 받고 토큰 원문은 받지 않습니다.
 - `onToolSettled` 안에서 난 실패는 흡수되며 응답에 영향을 주지 않습니다.
+- `authenticate` 가 예외를 던지면 원인을 숨긴 500 으로 응답합니다. 원인을 로그에 남기려면 `onAuthError(error)` 를 지정합니다. 이 훅은 예외만 받고 토큰 원문이나 요청은 받지 않습니다. 훅의 실패는 흡수되며 응답 전에 await 되지 않습니다.
 
 ## 이 동작들이 막는 함정
 
@@ -130,7 +146,7 @@ export const { POST, GET, DELETE } = createMcpHandler({
 | 단계 | 실행 시점 | 하는 일 |
 | --- | --- | --- |
 | `authenticate` | 모든 POST | 키를 검증하고(`validateApiKey`) IP 화이트리스트를 검사합니다. 키가 무효·비활성·만료이거나 IP 가 허용되지 않으면 `null` 을 반환합니다. |
-| `authorize` | `tools/call` | 키의 `permissions` 를 도구의 `action` 과 대조하고(`read`/`write`/`delete` 가 `READ`/`WRITE`/`DELETE` 에 대응), `usage` 가 있으면 사용량 한도를 확인합니다. |
+| `authorize` | `tools/call` | 키의 `permissions` 를 도구의 `action` 과 대조하고(`read`/`write`/`delete` 가 `READ`/`WRITE`/`DELETE` 에 대응, 그 밖의 저장값은 무시), `usage` 가 있으면 사용량 한도를 확인합니다. |
 | `onToolSettled` | 실행된 `tools/call` 이 끝난 뒤 | `service.trackUsage` 와 `recordCall` 을 실행합니다. 둘 중 하나가 실패해도 흡수되며 다른 쪽과 응답에 영향을 주지 않습니다. |
 
 사용량 한도를 넘겨도 `initialize` 와 `tools/list` 는 통과하고 `tools/call` 만 거부됩니다.
@@ -148,6 +164,7 @@ export const { POST, GET, DELETE } = createMcpHandler({
 ### Prisma 저장소, 기본 포트, 스키마
 
 - `createPrismaApiKeyRepository({ apiKey, userSelect, mapUser })` 는 `prisma.apiKey` 위에서 toolkit 의 `IApiKeyRepository` 를 구현합니다. 패키지는 Prisma 타입이 아니라 구조적 타입 `ApiKeyDelegateLike` 에 의존합니다. `userSelect` 는 `findByHash` 가 `user` relation 에서 읽는 `select` 이고, `mapUser` 는 그 행을 `{ id, email, isActive, plan }` 으로 변환합니다. `deletedAt` 이 있는 행은 조회에서 제외합니다.
+- `delete` 는 물리 삭제입니다. `ApiKeyService.deleteApiKey` 는 행을 지우며, 저장소는 `deletedAt` 을 기록하지 않습니다. 삭제한 키를 보관하려면 앱 코드에서 `deletedAt` 을 기록하고, 검증 캐시를 쓴다면 함께 무효화합니다. 지우지 않고 키를 멈추려면 `isActive: false` 로 바꿉니다.
 - 기본 포트: `createFixedPlanConfig({ apiKeyLimit, rateLimit })` 는 모든 플랜에 같은 한도를 반환하고, `noopApiKeyCache` 는 캐시하지 않으며, `noopUsageTracker` 는 항상 허용합니다.
 - `prisma/fragment.prisma` 에 `ApiKey` 모델이 들어 있습니다. 앱의 `schema.prisma` 에 복사하고(패키지에 포함되어 있습니다. 예: `node_modules/@withwiz/mcp/prisma/fragment.prisma`), `user` relation 의 대상을 앱의 사용자 모델로 바꾸고, 그 모델에 `apiKeys ApiKey[]` 를 추가합니다. 호출별 기록 표는 없으므로 `recordCall` 에서 앱의 표에 저장합니다.
 
